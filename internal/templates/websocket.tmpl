@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -596,12 +598,19 @@ func (cs *NotificationService) MarkNotificationAsRead(notificationID int) error 
 // Helper functions
 
 func generateClientID() string {
-	return fmt.Sprintf("client_%d", time.Now().UnixNano())
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic("failed to generate client ID")
+	}
+	return fmt.Sprintf("client_%x", b)
 }
 
 func parseUserID(userID string) int {
-	// Implement proper parsing logic
-	return 1 // Placeholder
+	id, err := strconv.Atoi(userID)
+	if err != nil {
+		return 0
+	}
+	return id
 }
 
 // Database interface for WebSocket operations

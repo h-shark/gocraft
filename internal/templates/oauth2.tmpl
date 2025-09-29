@@ -466,7 +466,9 @@ func (o *OAuth2Service) parseOAuthJWT(tokenString string) (*OAuth2Claims, error)
 // generateRandomState generates a random state parameter for OAuth2
 func generateRandomState() string {
 	b := make([]byte, 32)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic("failed to generate random state")
+	}
 	return fmt.Sprintf("%x", b)
 }
 

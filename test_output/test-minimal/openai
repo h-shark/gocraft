@@ -1,0 +1,212 @@
+package openai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	openai "github.com/sashabaranov/go-openai"
+)
+
+// OpenAIService handles OpenAI API interactions
+type OpenAIService struct {
+	client *openai.Client
+	model  string
+}
+
+// NewOpenAIService creates a new OpenAI service
+func NewOpenAIService() (*OpenAIService, error) {
+	apiKey := os.Getenv("OPENAI_API_KEY")
+	if apiKey == "" {
+		return nil, errors.New("OPENAI_API_KEY environment variable is required")
+	}
+
+	model := os.Getenv("OPENAI_MODEL")
+	if model == "" {
+		model = openai.GPT3Dot5Turbo // Default to more cost-effective model
+	}
+
+	return &OpenAIService{
+		client: openai.NewClient(apiKey),
+		model:  model,
+	}, nil
+}
+
+// ChatRequest represents a chat completion request
+type ChatRequest struct {
+	Messages    []openai.ChatCompletionMessage `json:"messages"`
+	MaxTokens   int                            `json:"max_tokens,omitempty"`
+	Temperature float32                        `json:"temperature,omitempty"`
+	Stream      bool                           `json:"stream,omitempty"`
+}
+
+// ChatResponse represents a chat completion response
+type ChatResponse struct {
+	Content      string `json:"content"`
+	Role         string `json:"role"`
+	FinishReason string `json:"finish_reason"`
+	Usage        Usage  `json:"usage"`
+}
+
+// Usage represents token usage information
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// SendPrompt sends a simple prompt and returns the response
+func (s *OpenAIService) SendPrompt(prompt string) (string, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return "", errors.New("prompt cannot be empty")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	resp, err := s.client.CreateChatCompletion(
+		ctx,
+		openai.ChatCompletionRequest{
+			Model: s.model,
+			Messages: []openai.ChatCompletionMessage{
+				{
+					Role:    openai.ChatMessageRoleUser,
+					Content: prompt,
+				},
+			},
+			MaxTokens:   1000,
+			Temperature: 0.7,
+		},
+	)
+	if err != nil {
+		return "", fmt.Errorf("OpenAI API error: %w", err)
+	}
+
+	if len(resp.Choices) == 0 {
+		return "", errors.New("no response from OpenAI")
+	}
+
+	return resp.Choices[0].Message.Content, nil
+}
+
+// SendChatRequest sends a chat completion request with full control
+func (s *OpenAIService) SendChatRequest(req ChatRequest) (*ChatResponse, error) {
+	if len(req.Messages) == 0 {
+		return nil, errors.New("messages cannot be empty")
+	}
+
+	// Set defaults
+	if req.MaxTokens == 0 {
+		req.MaxTokens = 1000
+	}
+	if req.Temperature == 0 {
+		req.Temperature = 0.7
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	resp, err := s.client.CreateChatCompletion(
+		ctx,
+		openai.ChatCompletionRequest{
+			Model:       s.model,
+			Messages:    req.Messages,
+			MaxTokens:   req.MaxTokens,
+			Temperature: req.Temperature,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("OpenAI API error: %w", err)
+	}
+
+	if len(resp.Choices) == 0 {
+		return nil, errors.New("no response from OpenAI")
+	}
+
+	choice := resp.Choices[0]
+	return &ChatResponse{
+		Content:      choice.Message.Content,
+		Role:         string(choice.Message.Role),
+		FinishReason: string(choice.FinishReason),
+		Usage: Usage{
+			PromptTokens:     resp.Usage.PromptTokens,
+			CompletionTokens: resp.Usage.CompletionTokens,
+			TotalTokens:      resp.Usage.TotalTokens,
+		},
+	}, nil
+}
+
+// GenerateEmbedding generates embeddings for text
+func (s *OpenAIService) GenerateEmbedding(text string) ([]float32, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, errors.New("text cannot be empty")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	resp, err := s.client.CreateEmbeddings(
+		ctx,
+		openai.EmbeddingRequest{
+			Input: []string{text},
+			Model: openai.AdaEmbeddingV2,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("OpenAI embedding error: %w", err)
+	}
+
+	if len(resp.Data) == 0 {
+		return nil, errors.New("no embedding data returned")
+	}
+
+	return resp.Data[0].Embedding, nil
+}
+
+// CreateImage generates an image from a text prompt
+func (s *OpenAIService) CreateImage(prompt string, size string) (string, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return "", errors.New("prompt cannot be empty")
+	}
+
+	if size == "" {
+		size = "1024x1024"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	resp, err := s.client.CreateImage(
+		ctx,
+		openai.ImageRequest{
+			Prompt: prompt,
+			Size:   size,
+			N:      1,
+		},
+	)
+	if err != nil {
+		return "", fmt.Errorf("OpenAI image generation error: %w", err)
+	}
+
+	if len(resp.Data) == 0 {
+		return "", errors.New("no image data returned")
+	}
+
+	return resp.Data[0].URL, nil
+}
+
+// ValidateAPIKey validates the OpenAI API key
+func (s *OpenAIService) ValidateAPIKey() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err := s.client.ListModels(ctx)
+	if err != nil {
+		return fmt.Errorf("invalid API key or connection error: %w", err)
+	}
+
+	return nil
+}
